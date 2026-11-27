@@ -1,0 +1,6 @@
+node_modules
+.env
+tmp
+test
+test-scan.js
+test-warna.js
