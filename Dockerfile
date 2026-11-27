@@ -16,7 +16,7 @@ COPY package.json ./
 # npm install (bukan npm ci — npm ci pernah gagal di Altare)
 RUN npm install --omit=dev
 
-COPY bot.js scan.js parser.js excel.js table.js olah.py ./
+COPY bot.js scan.js ai.js parser.js excel.js table.js olah.py ./
 
 # token bot DIISI dari env var Altare (BOT_TOKEN), bukan dari file .env
 ENV NODE_ENV=production
