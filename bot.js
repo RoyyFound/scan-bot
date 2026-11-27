@@ -1,11 +1,12 @@
 // bot scanner file - kirim foto, jadi pdf / teks / qr / file kecil
-// jalan di hp (termux), semua tool lokal gratis, AI cuma buat rangkum/terjemah/hitung/cek asli
+// jalan di Altare (Node.js polos), semua olah file pakai library JS murni.
+// AI cuma buat rangkum/terjemah/hitung/cek asli. UI: inline keyboard aja,
+// navigasi edit-in-place, tanpa reply keyboard, tanpa emoji.
 require('dotenv').config();
 const TelegramBot = require('node-telegram-bot-api');
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
-const { bacaTeks, fotoJadiPdf, bacaKode, kecilinFoto, kecilinPdf, ukuran, bagusinUkuran, filterFoto, bersihinFoto, timestampFoto, ktpJadiPdf, bukuJadiPdf, pdfJadiGambar, pdfJadiTeks, gabungPdf, pisahPdf, tandaTanganPdf, watermarkPdf, putarPdf, hapusHalamanPdf, passwordPdf, hitungHalaman } = require('./scan');
+const { bacaTeks, fotoJadiPdf, bacaKode, kecilinFoto, kecilinPdf, ukuran, bagusinUkuran, filterFoto, bersihinFoto, timestampFoto, ktpJadiPdf, bukuJadiPdf, pdfJadiGambar, pdfJadiTeks, gabungPdf, pisahPdf, tandaTanganPdf, watermarkPdf, putarPdf, hapusHalamanPdf, hitungHalaman } = require('./scan');
 const { rangkumTeks, terjemahTeks, hitungObjek, cekKeaslian } = require('./ai');
 const { parseDataText } = require('./parser');
 const { buildXlsx } = require('./excel');
@@ -15,16 +16,17 @@ const TOKEN = process.env.BOT_TOKEN || '';
 const OWNER = Number(process.env.OWNER_CHAT_ID || '6690512207');
 if (!TOKEN) { console.error('BOT_TOKEN kosong di .env'); process.exit(1); }
 
-// self-check tool eksternal pas startup (bot tetap jalan walau ada yang MISSING)
+// self-check library JS pas startup (bot tetap jalan walau ada yang MISSING)
 function cekTools() {
   const hasil = {};
-  for (const t of ['tesseract', 'zbarimg', 'gs', 'python3']) {
-    try { execSync('command -v ' + t, { stdio: 'pipe' }); hasil[t] = 'OK'; }
-    catch (_) { hasil[t] = 'MISSING'; }
+  for (const l of ['tesseract.js', 'sharp', 'pdf-lib', 'jsqr', '@zxing/library', '@napi-rs/canvas']) {
+    try { require(l); hasil[l] = 'OK'; }
+    catch (_) { hasil[l] = 'MISSING'; }
   }
-  try { execSync('python3 -c "import PIL"', { stdio: 'pipe' }); hasil.Pillow = 'OK'; }
-  catch (_) { hasil.Pillow = 'MISSING'; }
-  console.log('TOOLS: tesseract=' + hasil.tesseract + ' zbarimg=' + hasil.zbarimg + ' gs=' + hasil.gs + ' python3=' + hasil.python3 + ' Pillow=' + hasil.Pillow);
+  // pdfjs-dist dicek via resolve saja (require build utama nulis warning legacy di log)
+  try { require.resolve('pdfjs-dist/legacy/build/pdf.mjs'); hasil['pdfjs-dist'] = 'OK'; }
+  catch (_) { hasil['pdfjs-dist'] = 'MISSING'; }
+  console.log('JS: tesseract.js=' + hasil['tesseract.js'] + ' sharp=' + hasil.sharp + ' pdf-lib=' + hasil['pdf-lib'] + ' jsqr=' + hasil.jsqr + ' zxing=' + hasil['@zxing/library'] + ' pdfjs-dist=' + hasil['pdfjs-dist'] + ' canvas=' + hasil['@napi-rs/canvas']);
   return hasil;
 }
 const TOOLS = cekTools();
@@ -40,7 +42,7 @@ const ttdPdf = {}; // chatId -> file pdf yang mau ditandatanganin
 const aturPdf = {}; // chatId -> file pdf yang mau diatur halamannya
 const filterFotoFile = {}; // chatId -> file foto yang mau difilter
 const terjemahTarget = {}; // chatId -> 'en' | 'id'
-const tunggu = {}; // chatId -> { aksi: 'watermark'|'password'|'hapus'|'countcam', file, data }
+const tunggu = {}; // chatId -> { aksi: 'watermark'|'hapus'|'countcam', file, data }
 
 function tmpDir(chatId) {
   const d = path.join(__dirname, 'tmp', String(chatId));
@@ -51,117 +53,103 @@ function tmpDir(chatId) {
 function bersihin(file) { try { fs.unlinkSync(file); } catch (_) {} }
 
 // ---- menu ----
-const TEKS_UTAMA = 'Haii 👋 Aku bot scanner file. Foto dokumen kamu, aku jadiin PDF / teks / QR / file kecil. Pilih kategori di bawah ya.';
-const TEKS_SCAN = '📄 SCAN — pilih fiturnya:';
-const TEKS_ENHANCE = '✨ ENHANCE — poles fotomu dulu:';
-const TEKS_OCR = '🔤 OCR — baca & olah teks:';
-const TEKS_PDF = '📑 PDF TOOLS — utak-atik PDF:';
-const TEKS_AMAN = '🔒 KEAMANAN — jaga file kamu:';
+const TEKS_UTAMA = 'Hai, aku bot scanner file. Foto dokumen kamu, aku jadiin PDF / teks / QR / file kecil. Pilih kategori di bawah ya.';
+const TEKS_SCAN = 'SCAN - pilih fiturnya:';
+const TEKS_ENHANCE = 'ENHANCE - poles fotomu dulu:';
+const TEKS_OCR = 'OCR - baca dan olah teks:';
+const TEKS_PDF = 'PDF TOOLS - utak-atik PDF:';
+const TEKS_AMAN = 'KEAMANAN - jaga file kamu:';
+const TEKS_CARA_KERJA = 'Cara kerja bot ini:\n\n'
+  + '1. Pilih kategori di menu utama, lalu pilih fiturnya.\n'
+  + '2. Kirim foto atau file PDF sesuai yang diminta.\n'
+  + '3. Tunggu sebentar, hasilnya dikirim balik ke kamu.\n\n'
+  + 'Semua diproses otomatis. Foto yang terang dan lurus hasilnya paling bagus.\n'
+  + 'Ketik /help buat panduan lengkap.';
 
 const KB_UTAMA = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: '📄 SCAN', callback_data: 'cat_scan' }],
-      [{ text: '✨ ENHANCE', callback_data: 'cat_enhance' }],
-      [{ text: '🔤 OCR', callback_data: 'cat_ocr' }],
-      [{ text: '📑 PDF TOOLS', callback_data: 'cat_pdf' }],
-      [{ text: '🔒 KEAMANAN', callback_data: 'cat_aman' }],
+      [{ text: 'Scan', callback_data: 'cat_scan' }, { text: 'Enhance', callback_data: 'cat_enhance' }],
+      [{ text: 'OCR', callback_data: 'cat_ocr' }, { text: 'PDF Tools', callback_data: 'cat_pdf' }],
+      [{ text: 'Keamanan', callback_data: 'cat_aman' }, { text: 'Cara Kerja', callback_data: 'cara_kerja' }],
     ],
   },
 };
 const KB_SCAN = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: '📄 Scan Dokumen', callback_data: 'm_scan' }],
-      [{ text: '🪪 KTP/Paspor', callback_data: 'm_ktp' }],
-      [{ text: '📖 Buku', callback_data: 'm_buku' }],
-      [{ text: '⏰ Timestamp', callback_data: 'm_timestamp' }],
-      [{ text: '🔍 Scan QR', callback_data: 'm_qr' }],
-      [{ text: '🧮 CountCam', callback_data: 'm_countcam' }],
-      [{ text: '⬅️ Kembali', callback_data: 'menu_utama' }],
+      [{ text: 'Scan Dokumen', callback_data: 'm_scan' }, { text: 'KTP/Paspor', callback_data: 'm_ktp' }],
+      [{ text: 'Buku', callback_data: 'm_buku' }, { text: 'Timestamp', callback_data: 'm_timestamp' }],
+      [{ text: 'Scan QR', callback_data: 'm_qr' }, { text: 'CountCam', callback_data: 'm_countcam' }],
+      [{ text: 'Menu Utama', callback_data: 'menu_utama' }],
     ],
   },
 };
 const KB_ENHANCE = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: '🎨 Filter', callback_data: 'm_filter' }],
-      [{ text: '✨ Bersihin', callback_data: 'm_bersihin' }],
-      [{ text: '⬅️ Kembali', callback_data: 'menu_utama' }],
+      [{ text: 'Filter', callback_data: 'm_filter' }, { text: 'Bersihin', callback_data: 'm_bersihin' }],
+      [{ text: 'Menu Utama', callback_data: 'menu_utama' }],
     ],
   },
 };
 const KB_OCR = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: '🔤 BACA TEKS', callback_data: 'm_ocr' }],
-      [{ text: '📊 Jadiin Excel', callback_data: 'm_excel' }],
-      [{ text: '🤖 Rangkum Dokumen', callback_data: 'm_rangkum' }],
-      [{ text: '🌐 Terjemah', callback_data: 'm_terjemah' }],
-      [{ text: '⬅️ Kembali', callback_data: 'menu_utama' }],
+      [{ text: 'BACA TEKS', callback_data: 'm_ocr' }, { text: 'Jadiin Excel', callback_data: 'm_excel' }],
+      [{ text: 'Rangkum Dokumen', callback_data: 'm_rangkum' }, { text: 'Terjemah', callback_data: 'm_terjemah' }],
+      [{ text: 'Menu Utama', callback_data: 'menu_utama' }],
     ],
   },
 };
 const KB_PDF = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: '🖼️ PDF jadi Gambar', callback_data: 'm_pdfgambar' }],
-      [{ text: '📝 PDF jadi Teks', callback_data: 'm_pdfteks' }],
-      [{ text: '🔗 Gabung PDF', callback_data: 'm_gabung' }],
-      [{ text: '✂️ Pisah PDF', callback_data: 'm_pisah' }],
-      [{ text: '🗜️ Kompres PDF', callback_data: 'm_kompres' }],
-      [{ text: '✍️ Tanda Tangan', callback_data: 'm_tandatangan' }],
-      [{ text: '💧 Watermark', callback_data: 'm_watermark' }],
-      [{ text: '📑 Atur Halaman', callback_data: 'm_atur' }],
-      [{ text: '⬅️ Kembali', callback_data: 'menu_utama' }],
+      [{ text: 'PDF jadi Gambar', callback_data: 'm_pdfgambar' }, { text: 'PDF jadi Teks', callback_data: 'm_pdfteks' }],
+      [{ text: 'Gabung PDF', callback_data: 'm_gabung' }, { text: 'Pisah PDF', callback_data: 'm_pisah' }],
+      [{ text: 'Kompres PDF', callback_data: 'm_kompres' }, { text: 'Tanda Tangan', callback_data: 'm_tandatangan' }],
+      [{ text: 'Watermark', callback_data: 'm_watermark' }, { text: 'Atur Halaman', callback_data: 'm_atur' }],
+      [{ text: 'Menu Utama', callback_data: 'menu_utama' }],
     ],
   },
 };
 const KB_AMAN = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: '🔒 Password PDF', callback_data: 'm_password' }],
-      [{ text: '🕵️ Cek Keaslian', callback_data: 'm_manipulasi' }],
-      [{ text: '⬅️ Kembali', callback_data: 'menu_utama' }],
+      [{ text: 'Cek Keaslian', callback_data: 'm_manipulasi' }],
+      [{ text: 'Menu Utama', callback_data: 'menu_utama' }],
+    ],
+  },
+};
+const KB_CARA_KERJA = {
+  reply_markup: {
+    inline_keyboard: [
+      [{ text: 'Menu Utama', callback_data: 'menu_utama' }],
     ],
   },
 };
 
 const MENU = KB_UTAMA;
 
-const REPLY = {
-  reply_markup: {
-    keyboard: [
-      [{ text: 'SCAN' }],
-      [{ text: 'ENHANCE' }],
-      [{ text: 'OCR' }],
-      [{ text: 'PDF TOOLS' }],
-      [{ text: 'KEAMANAN' }],
-    ],
-    resize_keyboard: true,
-  },
-};
-
-const HELP = '📝 Panduan — GRATIS\n\n'
-  + '📄 SCAN\n'
-  + '• Scan Dokumen: foto dokumen (boleh banyak) → 1 PDF, pilih warna / hitam-putih.\n'
-  + '• KTP/Paspor: foto depan + belakang → 1 PDF.\n'
-  + '• Buku: foto halaman buku → PDF 2 halaman.\n'
-  + '• Timestamp: foto ditempel tanggal & jam.\n'
+const HELP = 'Panduan - GRATIS\n\n'
+  + 'SCAN\n'
+  + '• Scan Dokumen: foto dokumen (boleh banyak) jadi 1 PDF, pilih warna / hitam-putih.\n'
+  + '• KTP/Paspor: foto depan + belakang jadi 1 PDF.\n'
+  + '• Buku: foto halaman buku jadi PDF 2 halaman.\n'
+  + '• Timestamp: foto ditempel tanggal dan jam.\n'
   + '• Scan QR: baca QR/barcode di foto.\n'
   + '• CountCam: hitung benda di foto (AI).\n\n'
-  + '✨ ENHANCE\n'
+  + 'ENHANCE\n'
   + '• Filter: Magic Color / Grayscale / Hitam-Putih.\n'
   + '• Bersihin: kontras + ketajaman dinaikin.\n\n'
-  + '🔤 OCR\n'
+  + 'OCR\n'
   + '• BACA TEKS: foto tulisan dibacain jadi teks, bisa lanjut Jadiin Excel.\n'
-  + '• Jadiin Excel: dari hasil bacaan → file .xlsx.\n'
+  + '• Jadiin Excel: dari hasil bacaan jadi file .xlsx.\n'
   + '• Rangkum Dokumen: ringkasan poin-poin (AI).\n'
-  + '• Terjemah: Inggris ↔ Indonesia (AI).\n\n'
-  + '📑 PDF TOOLS\n'
-  + '• PDF jadi Gambar, PDF jadi Teks, Gabung PDF, Pisah PDF, Kompres PDF, Tanda Tangan, Watermark, Atur Halaman (putar & hapus halaman).\n\n'
-  + '🔒 KEAMANAN\n'
-  + '• Password PDF: kunci PDF pakai password.\n'
+  + '• Terjemah: Inggris dan Indonesia (AI).\n\n'
+  + 'PDF TOOLS\n'
+  + '• PDF jadi Gambar, PDF jadi Teks, Gabung PDF, Pisah PDF, Kompres PDF, Tanda Tangan, Watermark, Atur Halaman (putar dan hapus halaman).\n\n'
+  + 'KEAMANAN\n'
   + '• Cek Keaslian: cek tanda-tanda edit di foto (AI, bukan bukti forensik).\n\n'
   + 'Tips: foto yang terang dan lurus hasilnya paling bagus. Tulisan tangan susah dibaca, cetakan lebih akurat.';
 
@@ -171,11 +159,11 @@ const LABEL_MODE = {
   ocr: 'BACA TEKS', rangkum: 'RANGKUM DOKUMEN', terjemah: 'TERJEMAH',
   pdfgambar: 'PDF JADI GAMBAR', pdfteks: 'PDF JADI TEKS', gabung: 'GABUNG PDF',
   pisah: 'PISAH PDF', tandatangan: 'TANDA TANGAN', watermark: 'WATERMARK',
-  atur: 'ATUR HALAMAN', password: 'PASSWORD PDF', manipulasi: 'CEK KEASLIAN',
+  atur: 'ATUR HALAMAN', manipulasi: 'CEK KEASLIAN',
   kompres: 'KOMPRES',
 };
 // mode yang inputnya file PDF (bukan foto)
-const MODE_PDF = ['pdfgambar', 'pdfteks', 'gabung', 'pisah', 'tandatangan', 'watermark', 'atur', 'password'];
+const MODE_PDF = ['pdfgambar', 'pdfteks', 'gabung', 'pisah', 'tandatangan', 'watermark', 'atur'];
 // mode yang inputnya foto
 const MODE_FOTO = ['scan', 'ktp', 'buku', 'timestamp', 'qr', 'countcam', 'filter', 'bersihin', 'ocr', 'rangkum', 'terjemah', 'manipulasi', 'kompres'];
 
@@ -183,8 +171,8 @@ function tanyaMode(chatId, m, pesan) {
   mode[chatId] = m;
   if (pesan) return bot.sendMessage(chatId, pesan);
   const label = LABEL_MODE[m] || '';
-  if (MODE_PDF.includes(m)) return bot.sendMessage(chatId, '📄 Kirim file PDF-nya (' + label + ').');
-  return bot.sendMessage(chatId, '📷 Kirim fotonya (' + label + ').');
+  if (MODE_PDF.includes(m)) return bot.sendMessage(chatId, 'Kirim file PDF-nya (' + label + ').');
+  return bot.sendMessage(chatId, 'Kirim fotonya (' + label + ').');
 }
 
 // pesan error AI: kunci kosong -> info, error lain -> log singkat + info
@@ -198,7 +186,6 @@ function aiLogGagal(fn, e) {
 
 bot.onText(/\/start/, (msg) => {
   bot.sendMessage(msg.chat.id, TEKS_UTAMA, MENU);
-  bot.sendMessage(msg.chat.id, '👇', REPLY);
 });
 bot.onText(/\/help/, (msg) => { bot.sendMessage(msg.chat.id, HELP, MENU); });
 bot.onText(/\/scan/, (msg) => { tanyaMode(msg.chat.id, 'scan'); });
@@ -227,7 +214,7 @@ async function prosesFoto(chatId, file, m, proc) {
     const n = antrianScan[chatId].length;
     return bot.editMessageText('Foto ke-' + n + ' masuk. Kirim lagi kalo masih ada, atau pencet SELESAI buat jadiin PDF.', {
       chat_id: chatId, message_id: proc.message_id,
-      reply_markup: { inline_keyboard: [[{ text: '✅ SELESAI & BUAT PDF', callback_data: 'scan_selesai' }], [{ text: '❌ BATAL', callback_data: 'scan_batal' }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'SELESAI & BUAT PDF', callback_data: 'scan_selesai' }, { text: 'BATAL', callback_data: 'scan_batal' }]] },
     });
   }
 
@@ -235,7 +222,7 @@ async function prosesFoto(chatId, file, m, proc) {
   if (m === 'ktp') {
     if (!ktpDepan[chatId]) {
       ktpDepan[chatId] = file;
-      return bot.editMessageText('Foto depan masuk ✅ Sekarang kirim foto belakangnya.', {
+      return bot.editMessageText('Foto depan masuk. Sekarang kirim foto belakangnya.', {
         chat_id: chatId, message_id: proc.message_id,
       });
     }
@@ -244,14 +231,14 @@ async function prosesFoto(chatId, file, m, proc) {
     try {
       const keluar = path.join(tmpDir(chatId), 'ktp-' + Date.now() + '.pdf');
       await ktpJadiPdf(depan, file, keluar);
-      await bot.sendDocument(chatId, keluar, { caption: '🪪 KTP kamu (depan+belakang, 1 halaman)' });
+      await bot.sendDocument(chatId, keluar, { caption: 'KTP kamu (depan+belakang, 1 halaman)' });
       bersihin(depan); bersihin(file); bersihin(keluar);
       await hapusProc();
       console.log('KTP_OK chat=' + chatId);
     } catch (e) {
       console.log('KTP_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(depan); bersihin(file);
-      await gagal('❌ Gagal bikin PDF KTP. Coba foto lain.');
+      await gagal('Gagal bikin PDF KTP. Coba foto lain.');
     }
     return;
   }
@@ -261,14 +248,14 @@ async function prosesFoto(chatId, file, m, proc) {
     try {
       const keluar = path.join(tmpDir(chatId), 'buku-' + Date.now() + '.pdf');
       await bukuJadiPdf(file, keluar);
-      await bot.sendDocument(chatId, keluar, { caption: '📖 Buku kamu (2 halaman)' });
+      await bot.sendDocument(chatId, keluar, { caption: 'Buku kamu (2 halaman)' });
       bersihin(file); bersihin(keluar);
       await hapusProc();
       console.log('BUKU_OK chat=' + chatId);
     } catch (e) {
       console.log('BUKU_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await gagal('❌ Gagal bikin PDF buku. Coba foto lain.');
+      await gagal('Gagal bikin PDF buku. Coba foto lain.');
     }
     return;
   }
@@ -278,14 +265,14 @@ async function prosesFoto(chatId, file, m, proc) {
     try {
       const keluar = path.join(tmpDir(chatId), 'timestamp-' + Date.now() + '.jpg');
       await timestampFoto(file, keluar);
-      await bot.sendPhoto(chatId, keluar, { caption: '⏰ Udah ditempel tanggal & jam ✅' });
+      await bot.sendPhoto(chatId, keluar, { caption: 'Udah ditempel tanggal dan jam' });
       bersihin(file); bersihin(keluar);
       await hapusProc();
       console.log('TIMESTAMP_OK chat=' + chatId);
     } catch (e) {
       console.log('TIMESTAMP_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await gagal('❌ Gagal nempel timestamp. Coba foto lain.');
+      await gagal('Gagal nempel timestamp. Coba foto lain.');
     }
     return;
   }
@@ -296,9 +283,8 @@ async function prosesFoto(chatId, file, m, proc) {
     await hapusProc();
     return bot.sendMessage(chatId, 'Mau filter yang mana?', {
       reply_markup: { inline_keyboard: [
-        [{ text: '🎨 Magic Color', callback_data: 'filter_magic' }],
-        [{ text: '⬜ Grayscale', callback_data: 'filter_gray' }],
-        [{ text: '⬛ Hitam-Putih', callback_data: 'filter_bw' }],
+        [{ text: 'Magic Color', callback_data: 'filter_magic' }, { text: 'Grayscale', callback_data: 'filter_gray' }],
+        [{ text: 'Hitam-Putih', callback_data: 'filter_bw' }],
       ] },
     });
   }
@@ -308,14 +294,14 @@ async function prosesFoto(chatId, file, m, proc) {
     try {
       const keluar = path.join(tmpDir(chatId), 'bersih-' + Date.now() + '.jpg');
       await bersihinFoto(file, keluar);
-      await bot.sendPhoto(chatId, keluar, { caption: '✨ Udah dibersihin ✅' });
+      await bot.sendPhoto(chatId, keluar, { caption: 'Udah dibersihin' });
       bersihin(file); bersihin(keluar);
       await hapusProc();
       console.log('BERSIHIN_OK chat=' + chatId);
     } catch (e) {
       console.log('BERSIHIN_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await gagal('❌ Gagal bersihin foto. Coba foto lain.');
+      await gagal('Gagal bersihin foto. Coba foto lain.');
     }
     return;
   }
@@ -329,9 +315,9 @@ async function prosesFoto(chatId, file, m, proc) {
       if (!teks) return bot.sendMessage(chatId, 'Teksnya ga kebaca. Coba foto yang lebih terang dan lurus ya.');
       teksTerakhir[chatId] = teks;
       let kirim = teks;
-      if (teks.length > 3500) kirim = teks.slice(0, 3500) + '\n…(kepotong, lengkapnya di file txt)';
+      if (teks.length > 3500) kirim = teks.slice(0, 3500) + '\n...(kepotong, lengkapnya di file txt)';
       const tombol = bisaJadiExcel(teks)
-        ? { reply_markup: { inline_keyboard: [[{ text: '📊 Jadiin Excel', callback_data: 'ocr_excel' }]] } }
+        ? { reply_markup: { inline_keyboard: [[{ text: 'Jadiin Excel', callback_data: 'ocr_excel' }]] } }
         : undefined;
       if (teks.length > 3500) {
         const txtFile = path.join(tmpDir(chatId), 'hasil-bacaan.txt');
@@ -339,12 +325,12 @@ async function prosesFoto(chatId, file, m, proc) {
         await bot.sendDocument(chatId, txtFile);
         bersihin(txtFile);
       }
-      await bot.sendMessage(chatId, '📝 Hasil bacaan:\n\n' + kirim, tombol);
+      await bot.sendMessage(chatId, 'Hasil bacaan:\n\n' + kirim, tombol);
       console.log('OCR_OK chat=' + chatId + ' len=' + teks.length);
     } catch (e) {
       console.log('OCR_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await gagal('❌ Gagal baca teks. Coba foto lain.');
+      await gagal('Gagal baca teks. Coba foto lain.');
     }
     return;
   }
@@ -358,7 +344,7 @@ async function prosesFoto(chatId, file, m, proc) {
       teksTerakhir[chatId] = teks;
       const hasil = await rangkumTeks(teks);
       await hapusProc();
-      await bot.sendMessage(chatId, '🤖 Ringkasan:\n\n' + hasil);
+      await bot.sendMessage(chatId, 'Ringkasan:\n\n' + hasil);
       console.log('RANGKUM_OK chat=' + chatId + ' len=' + teks.length);
     } catch (e) {
       bersihin(file);
@@ -380,7 +366,7 @@ async function prosesFoto(chatId, file, m, proc) {
       const target = terjemahTarget[chatId] || 'en';
       const hasil = await terjemahTeks(teks, target);
       await hapusProc();
-      await bot.sendMessage(chatId, '🌐 Hasil terjemahan (ke ' + (target === 'en' ? 'Inggris' : 'Indonesia') + '):\n\n' + hasil);
+      await bot.sendMessage(chatId, 'Hasil terjemahan (ke ' + (target === 'en' ? 'Inggris' : 'Indonesia') + '):\n\n' + hasil);
       console.log('TERJEMAH_OK chat=' + chatId + ' target=' + target);
     } catch (e) {
       bersihin(file);
@@ -405,7 +391,7 @@ async function prosesFoto(chatId, file, m, proc) {
       const hasil = await cekKeaslian(file);
       bersihin(file);
       await hapusProc();
-      await bot.sendMessage(chatId, '🕵️ Hasil cek:\n\n' + hasil + '\n\n⚠️ ini penilaian AI, bukan bukti forensik');
+      await bot.sendMessage(chatId, 'Hasil cek:\n\n' + hasil + '\n\nCatatan: ini penilaian AI, bukan bukti forensik');
       console.log('MANIPULASI_OK chat=' + chatId);
     } catch (e) {
       bersihin(file);
@@ -424,12 +410,12 @@ async function prosesFoto(chatId, file, m, proc) {
       bersihin(file);
       await hapusProc();
       if (!kode.length) return bot.sendMessage(chatId, 'Ga nemu kode QR/barcode di fotonya. Coba foto yang lebih deket dan fokus ya.');
-      await bot.sendMessage(chatId, '🔍 Ketemu ' + kode.length + ' kode:\n\n' + kode.join('\n'));
+      await bot.sendMessage(chatId, 'Ketemu ' + kode.length + ' kode:\n\n' + kode.join('\n'));
       console.log('QR_OK chat=' + chatId + ' n=' + kode.length);
     } catch (e) {
       console.log('QR_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await gagal('❌ Gagal baca kode. Coba foto lain.');
+      await gagal('Gagal baca kode. Coba foto lain.');
     }
     return;
   }
@@ -440,14 +426,14 @@ async function prosesFoto(chatId, file, m, proc) {
       const keluar = path.join(tmpDir(chatId), 'kecil-' + Date.now() + '.jpg');
       await kecilinFoto(file, keluar);
       const a = ukuran(file), b = ukuran(keluar);
-      await bot.sendDocument(chatId, keluar, { caption: 'Dari ' + bagusinUkuran(a) + ' jadi ' + bagusinUkuran(b) + ' ✅' });
+      await bot.sendDocument(chatId, keluar, { caption: 'Dari ' + bagusinUkuran(a) + ' jadi ' + bagusinUkuran(b) });
       bersihin(file); bersihin(keluar);
       await hapusProc();
       console.log('KOMPRES_OK chat=' + chatId + ' ' + a + '->' + b);
     } catch (e) {
       console.log('KOMPRES_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await gagal('❌ Gagal ngecilin. Coba foto lain.');
+      await gagal('Gagal ngecilin. Coba foto lain.');
     }
     return;
   }
@@ -463,7 +449,7 @@ async function prosesFoto(chatId, file, m, proc) {
     try {
       const keluar = path.join(tmpDir(chatId), 'ttd-' + Date.now() + '.pdf');
       await tandaTanganPdf(pdf, file, keluar, tmpDir(chatId));
-      await bot.sendDocument(chatId, keluar, { caption: '✍️ PDF udah ditandatanganin ✅' });
+      await bot.sendDocument(chatId, keluar, { caption: 'PDF udah ditandatanganin' });
       bersihin(pdf); bersihin(file); bersihin(keluar);
       delete ttdPdf[chatId];
       await hapusProc();
@@ -471,7 +457,7 @@ async function prosesFoto(chatId, file, m, proc) {
     } catch (e) {
       console.log('TTD_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await gagal('❌ Gagal nempel tanda tangan. Coba foto lain.');
+      await gagal('Gagal nempel tanda tangan. Coba foto lain.');
     }
     return;
   }
@@ -489,13 +475,13 @@ bot.on('photo', async (msg) => {
     return bot.sendMessage(chatId, 'Mode ini butuh file PDF, bukan foto. Kirim file PDF-nya ya.');
   }
   const foto = msg.photo[msg.photo.length - 1];
-  const proc = await bot.sendMessage(chatId, '⏳ bentar ya…');
+  const proc = await bot.sendMessage(chatId, 'Bentar ya...');
   try {
     const file = await bot.downloadFile(foto.file_id, tmpDir(chatId));
     await prosesFoto(chatId, file, m, proc);
   } catch (e) {
     console.log('FOTO_FAIL chat=' + chatId + ' err=' + e.message);
-    await bot.editMessageText('❌ Gagal ambil foto. Coba kirim ulang.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
+    await bot.editMessageText('Gagal ambil foto. Coba kirim ulang.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
   }
 });
 
@@ -510,14 +496,14 @@ async function prosesPdf(chatId, file, m, proc) {
       const keluar = path.join(tmpDir(chatId), 'kecil-' + Date.now() + '.pdf');
       await kecilinPdf(file, keluar);
       const a = ukuran(file), b = ukuran(keluar);
-      await bot.sendDocument(chatId, keluar, { caption: 'Dari ' + bagusinUkuran(a) + ' jadi ' + bagusinUkuran(b) + ' ✅' });
+      await bot.sendDocument(chatId, keluar, { caption: 'Dari ' + bagusinUkuran(a) + ' jadi ' + bagusinUkuran(b) });
       bersihin(file); bersihin(keluar);
       await hapusProc();
       console.log('KOMPRES_PDF_OK chat=' + chatId + ' ' + a + '->' + b);
     } catch (e) {
       console.log('KOMPRES_PDF_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await editProc('❌ Gagal ngecilin PDF. Coba file lain.');
+      await editProc('Gagal ngecilin PDF. Coba file lain.');
     }
     return;
   }
@@ -530,18 +516,18 @@ async function prosesPdf(chatId, file, m, proc) {
       await hapusProc();
       const kirim = gambar.slice(0, 10);
       for (const g of kirim) { await bot.sendPhoto(chatId, g); }
-      if (gambar.length > 10) await bot.sendMessage(chatId, 'cuma 10 halaman pertama yang dikirim (total ' + gambar.length + ' halaman).');
+      if (gambar.length > 10) await bot.sendMessage(chatId, 'Cuma 10 halaman pertama yang dikirim (total ' + gambar.length + ' halaman).');
       gambar.forEach(bersihin); bersihin(file);
       console.log('PDFGAMBAR_OK chat=' + chatId + ' n=' + gambar.length);
     } catch (e) {
       console.log('PDFGAMBAR_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await editProc('❌ Gagal ubah PDF jadi gambar. Coba file lain.');
+      await editProc('Gagal ubah PDF jadi gambar. Coba file lain.');
     }
     return;
   }
 
-  // PDF JADI TEKS: ocr tiap halaman
+  // PDF JADI TEKS: teks embedded, kalau ga ada baru render + OCR
   if (m === 'pdfteks') {
     try {
       const teks = await pdfJadiTeks(file, tmpDir(chatId));
@@ -549,19 +535,19 @@ async function prosesPdf(chatId, file, m, proc) {
       await hapusProc();
       if (!teks.trim()) return bot.sendMessage(chatId, 'Teksnya ga kebaca dari PDF ini. Coba PDF lain ya.');
       let kirim = teks;
-      if (teks.length > 3500) kirim = teks.slice(0, 3500) + '\n…(kepotong, lengkapnya di file txt)';
+      if (teks.length > 3500) kirim = teks.slice(0, 3500) + '\n...(kepotong, lengkapnya di file txt)';
       if (teks.length > 3500) {
         const txtFile = path.join(tmpDir(chatId), 'hasil-bacaan.txt');
         fs.writeFileSync(txtFile, teks);
         await bot.sendDocument(chatId, txtFile);
         bersihin(txtFile);
       }
-      await bot.sendMessage(chatId, '📝 Hasil bacaan:\n\n' + kirim);
+      await bot.sendMessage(chatId, 'Hasil bacaan:\n\n' + kirim);
       console.log('PDFTEKS_OK chat=' + chatId + ' len=' + teks.length);
     } catch (e) {
       console.log('PDFTEKS_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await editProc('❌ Gagal baca teks PDF. Coba file lain.');
+      await editProc('Gagal baca teks PDF. Coba file lain.');
     }
     return;
   }
@@ -571,7 +557,7 @@ async function prosesPdf(chatId, file, m, proc) {
     (antrianGabung[chatId] = antrianGabung[chatId] || []).push(file);
     const n = antrianGabung[chatId].length;
     return editProc('PDF ke-' + n + ' masuk, kirim lagi atau SELESAI.', {
-      reply_markup: { inline_keyboard: [[{ text: '✅ SELESAI & GABUNG', callback_data: 'gabung_selesai' }], [{ text: '❌ BATAL', callback_data: 'gabung_batal' }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'SELESAI & GABUNG', callback_data: 'gabung_selesai' }, { text: 'BATAL', callback_data: 'gabung_batal' }]] },
     });
   }
 
@@ -583,13 +569,13 @@ async function prosesPdf(chatId, file, m, proc) {
       await hapusProc();
       const kirim = hasil.slice(0, 10);
       for (const h of kirim) { await bot.sendDocument(chatId, h); }
-      if (hasil.length > 10) await bot.sendMessage(chatId, 'cuma 10 halaman pertama yang dikirim (total ' + hasil.length + ' halaman).');
+      if (hasil.length > 10) await bot.sendMessage(chatId, 'Cuma 10 halaman pertama yang dikirim (total ' + hasil.length + ' halaman).');
       hasil.forEach(bersihin); bersihin(file);
       console.log('PISAH_OK chat=' + chatId + ' n=' + hasil.length);
     } catch (e) {
       console.log('PISAH_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      await editProc('❌ Gagal misah PDF. Coba file lain.');
+      await editProc('Gagal misah PDF. Coba file lain.');
     }
     return;
   }
@@ -597,13 +583,13 @@ async function prosesPdf(chatId, file, m, proc) {
   // TANDA TANGAN: simpan pdf, minta foto tanda tangan
   if (m === 'tandatangan') {
     ttdPdf[chatId] = file;
-    return editProc('PDF masuk ✅ Sekarang kirim foto tanda tangan kamu.');
+    return editProc('PDF masuk. Sekarang kirim foto tanda tangan kamu.');
   }
 
   // WATERMARK: simpan pdf, minta teks watermark
   if (m === 'watermark') {
     tunggu[chatId] = { aksi: 'watermark', file };
-    return editProc('PDF masuk ✅ Tulis teks watermarknya.');
+    return editProc('PDF masuk. Tulis teks watermarknya.');
   }
 
   // ATUR HALAMAN: simpan pdf, tanya putar / hapus
@@ -612,19 +598,13 @@ async function prosesPdf(chatId, file, m, proc) {
       const n = await hitungHalaman(file);
       aturPdf[chatId] = file;
       return editProc('PDF masuk (' + n + ' halaman). Mau diapain?', {
-        reply_markup: { inline_keyboard: [[{ text: '🔄 Putar 90°', callback_data: 'atur_putar' }], [{ text: '🗑️ Hapus Halaman', callback_data: 'atur_hapus' }]] },
+        reply_markup: { inline_keyboard: [[{ text: 'Putar 90°', callback_data: 'atur_putar' }, { text: 'Hapus Halaman', callback_data: 'atur_hapus' }]] },
       });
     } catch (e) {
       console.log('ATUR_FAIL chat=' + chatId + ' err=' + e.message);
       bersihin(file);
-      return editProc('❌ Gagal baca PDF. Coba file lain.');
+      return editProc('Gagal baca PDF. Coba file lain.');
     }
-  }
-
-  // PASSWORD: simpan pdf, minta password
-  if (m === 'password') {
-    tunggu[chatId] = { aksi: 'password', file };
-    return editProc('PDF masuk ✅ Tulis passwordnya (nanti buat buka PDF).');
   }
 
   bersihin(file);
@@ -643,12 +623,12 @@ bot.on('document', async (msg) => {
     if (MODE_PDF.includes(m) && !(m === 'tandatangan' && ttdPdf[chatId])) {
       return bot.sendMessage(chatId, 'Mode ini butuh file PDF, bukan foto. Kirim file PDF-nya ya.');
     }
-    const proc = await bot.sendMessage(chatId, '⏳ bentar ya…');
+    const proc = await bot.sendMessage(chatId, 'Bentar ya...');
     try {
       const file = await bot.downloadFile(doc.file_id, tmpDir(chatId));
       await prosesFoto(chatId, file, m, proc);
     } catch (e) {
-      await bot.editMessageText('❌ Gagal ambil file. Coba kirim ulang.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
+      await bot.editMessageText('Gagal ambil file. Coba kirim ulang.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
     }
     return;
   }
@@ -659,37 +639,26 @@ bot.on('document', async (msg) => {
     if (MODE_FOTO.includes(m) && m !== 'kompres') {
       return bot.sendMessage(chatId, 'Mode ini butuh foto, bukan PDF. Kirim fotonya ya.');
     }
-    const proc = await bot.sendMessage(chatId, '⏳ bentar ya…');
+    const proc = await bot.sendMessage(chatId, 'Bentar ya...');
     try {
       const file = await bot.downloadFile(doc.file_id, tmpDir(chatId));
       await prosesPdf(chatId, file, m, proc);
     } catch (e) {
       console.log('PDF_FAIL chat=' + chatId + ' err=' + e.message);
-      await bot.editMessageText('❌ Gagal ambil file. Coba kirim ulang.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
+      await bot.editMessageText('Gagal ambil file. Coba kirim ulang.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
     }
     return;
   }
   bot.sendMessage(chatId, 'Yang bisa diproses itu foto atau file PDF ya.');
 });
 
-// teks biasa: tombol reply keyboard, lalu tunggu[], sisanya default
+// teks biasa: lagi nunggu jawaban teks (watermark / hapus / countcam), sisanya default
 bot.on('message', async (msg) => {
   if (!msg.text || msg.text.startsWith('/')) return;
   const chatId = msg.chat.id;
   const text = msg.text.trim();
-  // reply keyboard -> buka submenu (pesan baru)
-  if (text === 'SCAN') return bot.sendMessage(chatId, TEKS_SCAN, KB_SCAN);
-  if (text === 'ENHANCE') return bot.sendMessage(chatId, TEKS_ENHANCE, KB_ENHANCE);
-  if (text === 'OCR') return bot.sendMessage(chatId, TEKS_OCR, KB_OCR);
-  if (text === 'PDF TOOLS') return bot.sendMessage(chatId, TEKS_PDF, KB_PDF);
-  if (text === 'KEAMANAN') return bot.sendMessage(chatId, TEKS_AMAN, KB_AMAN);
-  // alias keyboard lama
-  if (text === 'SCAN PDF') return tanyaMode(chatId, 'scan');
-  if (text === 'BACA TEKS') return tanyaMode(chatId, 'ocr');
-  if (text === 'SCAN QR') return tanyaMode(chatId, 'qr');
-  if (text === 'KOMPRES') return tanyaMode(chatId, 'kompres');
 
-  // lagi nunggu jawaban teks (watermark / password / hapus / countcam)
+  // lagi nunggu jawaban teks (watermark / hapus / countcam)
   const t = tunggu[chatId];
   if (t) {
     if (t.aksi === 'watermark') {
@@ -698,29 +667,13 @@ bot.on('message', async (msg) => {
       try {
         const keluar = path.join(tmpDir(chatId), 'wm-' + Date.now() + '.pdf');
         await watermarkPdf(file, keluar, text, tmpDir(chatId));
-        await bot.sendDocument(chatId, keluar, { caption: '💧 PDF udah di-watermark ✅' });
+        await bot.sendDocument(chatId, keluar, { caption: 'PDF udah di-watermark' });
         bersihin(file); bersihin(keluar);
         console.log('WATERMARK_OK chat=' + chatId);
       } catch (e) {
         console.log('WATERMARK_FAIL chat=' + chatId + ' err=' + e.message);
         bersihin(file);
-        await bot.sendMessage(chatId, '❌ Gagal ngasih watermark. Coba lagi ya.');
-      }
-      return;
-    }
-    if (t.aksi === 'password') {
-      const file = t.file;
-      delete tunggu[chatId];
-      try {
-        const keluar = path.join(tmpDir(chatId), 'kunci-' + Date.now() + '.pdf');
-        await passwordPdf(file, keluar, text);
-        await bot.sendDocument(chatId, keluar, { caption: '🔒 PDF udah dikunci. Passwordnya yang barusan kamu tulis.' });
-        bersihin(file); bersihin(keluar);
-        console.log('PASSWORD_OK chat=' + chatId);
-      } catch (e) {
-        console.log('PASSWORD_FAIL chat=' + chatId);
-        bersihin(file);
-        await bot.sendMessage(chatId, '❌ Gagal ngunci PDF. Coba file lain.');
+        await bot.sendMessage(chatId, 'Gagal ngasih watermark. Coba lagi ya.');
       }
       return;
     }
@@ -731,7 +684,7 @@ bot.on('message', async (msg) => {
       try {
         const keluar = path.join(tmpDir(chatId), 'hapus-' + Date.now() + '.pdf');
         await hapusHalamanPdf(file, keluar, nomor);
-        await bot.sendDocument(chatId, keluar, { caption: '🗑️ Halaman ' + nomor + ' udah dihapus ✅' });
+        await bot.sendDocument(chatId, keluar, { caption: 'Halaman ' + nomor + ' udah dihapus' });
         bersihin(file); bersihin(keluar);
         delete tunggu[chatId];
         delete aturPdf[chatId];
@@ -748,7 +701,7 @@ bot.on('message', async (msg) => {
       try {
         const hasil = await hitungObjek(file, text);
         bersihin(file);
-        await bot.sendMessage(chatId, '🧮 ' + hasil);
+        await bot.sendMessage(chatId, hasil);
         console.log('COUNTCAM_OK chat=' + chatId);
       } catch (e) {
         bersihin(file);
@@ -769,18 +722,18 @@ async function bikinPdf(chatId, mode) {
   const daftar = antrianScan[chatId] || [];
   if (!daftar.length) return bot.sendMessage(chatId, 'Belum ada foto yang masuk. Kirim fotonya dulu ya.');
   delete antrianScan[chatId];
-  const proc = await bot.sendMessage(chatId, '⏳ lagi dibikin PDF…');
+  const proc = await bot.sendMessage(chatId, 'Lagi dibikin PDF...');
   try {
     const keluar = path.join(tmpDir(chatId), 'scan-' + Date.now() + '.pdf');
     await fotoJadiPdf(daftar, keluar, mode);
-    await bot.sendDocument(chatId, keluar, { caption: '📄 Scan kamu (' + daftar.length + ' halaman, ' + (mode === 'warna' ? 'berwarna' : 'hitam-putih') + ')' });
+    await bot.sendDocument(chatId, keluar, { caption: 'Scan kamu (' + daftar.length + ' halaman, ' + (mode === 'warna' ? 'berwarna' : 'hitam-putih') + ')' });
     daftar.forEach(bersihin); bersihin(keluar);
     await bot.deleteMessage(chatId, proc.message_id).catch(() => {});
     console.log('SCAN_OK chat=' + chatId + ' halaman=' + daftar.length + ' mode=' + mode);
   } catch (e) {
     console.log('SCAN_FAIL chat=' + chatId + ' err=' + e.message);
     daftar.forEach(bersihin);
-    await bot.editMessageText('❌ Gagal bikin PDF. Coba foto lain.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
+    await bot.editMessageText('Gagal bikin PDF. Coba foto lain.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
   }
 }
 
@@ -789,20 +742,20 @@ async function bikinGabung(chatId) {
   const daftar = antrianGabung[chatId] || [];
   if (!daftar.length) return bot.sendMessage(chatId, 'Belum ada PDF yang masuk. Kirim PDF-nya dulu ya.');
   delete antrianGabung[chatId];
-  const proc = await bot.sendMessage(chatId, '⏳ lagi digabung…');
+  const proc = await bot.sendMessage(chatId, 'Lagi digabung...');
   try {
     const keluar = path.join(tmpDir(chatId), 'gabung-' + Date.now() + '.pdf');
     await gabungPdf(daftar, keluar);
     let halaman = '';
     try { halaman = ', ' + (await hitungHalaman(keluar)) + ' halaman'; } catch (_) {}
-    await bot.sendDocument(chatId, keluar, { caption: '🔗 PDF gabungan (' + daftar.length + ' file' + halaman + ')' });
+    await bot.sendDocument(chatId, keluar, { caption: 'PDF gabungan (' + daftar.length + ' file' + halaman + ')' });
     daftar.forEach(bersihin); bersihin(keluar);
     await bot.deleteMessage(chatId, proc.message_id).catch(() => {});
     console.log('GABUNG_OK chat=' + chatId + ' file=' + daftar.length);
   } catch (e) {
     console.log('GABUNG_FAIL chat=' + chatId + ' err=' + e.message);
     daftar.forEach(bersihin);
-    await bot.editMessageText('❌ Gagal gabung PDF. Coba file lain.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
+    await bot.editMessageText('Gagal gabung PDF. Coba file lain.', { chat_id: chatId, message_id: proc.message_id }).catch(() => {});
   }
 }
 
@@ -814,13 +767,14 @@ bot.on('callback_query', async (q) => {
     chat_id: chatId, message_id: q.message.message_id, ...kb,
   }).catch(() => bot.sendMessage(chatId, teks, kb));
 
-  // kategori -> submenu
+  // kategori -> submenu (edit pesan yang sama)
   if (data === 'cat_scan') return editMenu(TEKS_SCAN, KB_SCAN);
   if (data === 'cat_enhance') return editMenu(TEKS_ENHANCE, KB_ENHANCE);
   if (data === 'cat_ocr') return editMenu(TEKS_OCR, KB_OCR);
   if (data === 'cat_pdf') return editMenu(TEKS_PDF, KB_PDF);
   if (data === 'cat_aman') return editMenu(TEKS_AMAN, KB_AMAN);
   if (data === 'menu_utama') return editMenu(TEKS_UTAMA, KB_UTAMA);
+  if (data === 'cara_kerja') return editMenu(TEKS_CARA_KERJA, KB_CARA_KERJA);
 
   // fitur scan
   if (data === 'm_scan') return tanyaMode(chatId, 'scan');
@@ -836,13 +790,13 @@ bot.on('callback_query', async (q) => {
   if (data === 'm_ocr') return tanyaMode(chatId, 'ocr');
   if (data === 'm_excel') {
     mode[chatId] = 'ocr';
-    return bot.sendMessage(chatId, '📷 Kirim fotonya, nanti abis dibaca muncul tombol 📊 Jadiin Excel.');
+    return bot.sendMessage(chatId, 'Kirim fotonya, nanti abis dibaca muncul tombol Jadiin Excel.');
   }
   if (data === 'm_rangkum') return tanyaMode(chatId, 'rangkum');
   if (data === 'm_terjemah') {
     return bot.editMessageText('Mau diterjemahin ke bahasa apa?', {
       chat_id: chatId, message_id: q.message.message_id,
-      reply_markup: { inline_keyboard: [[{ text: '🇬🇧 Inggris', callback_data: 'terjemah_en' }], [{ text: '🇮🇩 Indonesia', callback_data: 'terjemah_id' }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'Inggris', callback_data: 'terjemah_en' }, { text: 'Indonesia', callback_data: 'terjemah_id' }]] },
     }).catch(() => {});
   }
   if (data === 'terjemah_en' || data === 'terjemah_id') {
@@ -852,14 +806,13 @@ bot.on('callback_query', async (q) => {
   // fitur pdf tools
   if (data === 'm_pdfgambar') return tanyaMode(chatId, 'pdfgambar');
   if (data === 'm_pdfteks') return tanyaMode(chatId, 'pdfteks');
-  if (data === 'm_gabung') return tanyaMode(chatId, 'gabung', '📄 Kirim file PDF-nya satu-satu (GABUNG PDF). Nanti pencet SELESAI kalau udah semua.');
+  if (data === 'm_gabung') return tanyaMode(chatId, 'gabung', 'Kirim file PDF-nya satu-satu (GABUNG PDF). Nanti pencet SELESAI kalau udah semua.');
   if (data === 'm_pisah') return tanyaMode(chatId, 'pisah');
   if (data === 'm_kompres') return tanyaMode(chatId, 'kompres');
   if (data === 'm_tandatangan') return tanyaMode(chatId, 'tandatangan');
   if (data === 'm_watermark') return tanyaMode(chatId, 'watermark');
   if (data === 'm_atur') return tanyaMode(chatId, 'atur');
   // fitur keamanan
-  if (data === 'm_password') return tanyaMode(chatId, 'password');
   if (data === 'm_manipulasi') return tanyaMode(chatId, 'manipulasi');
 
   // filter: pilih jenis filter
@@ -870,14 +823,14 @@ bot.on('callback_query', async (q) => {
     try {
       const keluar = path.join(tmpDir(chatId), 'filter-' + Date.now() + '.jpg');
       await filterFoto(file, keluar, fmode);
-      await bot.sendPhoto(chatId, keluar, { caption: '🎨 Hasil filter ✅' });
+      await bot.sendPhoto(chatId, keluar, { caption: 'Hasil filter' });
       bersihin(file); bersihin(keluar);
       delete filterFotoFile[chatId];
       await bot.deleteMessage(chatId, q.message.message_id).catch(() => {});
       console.log('FILTER_OK chat=' + chatId + ' mode=' + fmode);
     } catch (e) {
       console.log('FILTER_FAIL chat=' + chatId + ' err=' + e.message);
-      await bot.sendMessage(chatId, '❌ Gagal nge-filter. Coba foto lain.');
+      await bot.sendMessage(chatId, 'Gagal nge-filter. Coba foto lain.');
     }
     return;
   }
@@ -897,13 +850,13 @@ bot.on('callback_query', async (q) => {
     try {
       const keluar = path.join(tmpDir(chatId), 'putar-' + Date.now() + '.pdf');
       await putarPdf(file, keluar, tmpDir(chatId));
-      await bot.sendDocument(chatId, keluar, { caption: '🔄 PDF udah diputar 90° ✅' });
+      await bot.sendDocument(chatId, keluar, { caption: 'PDF udah diputar 90°' });
       bersihin(file); bersihin(keluar);
       delete aturPdf[chatId];
       console.log('PUTAR_OK chat=' + chatId);
     } catch (e) {
       console.log('PUTAR_FAIL chat=' + chatId + ' err=' + e.message);
-      await bot.sendMessage(chatId, '❌ Gagal muter PDF. Coba file lain.');
+      await bot.sendMessage(chatId, 'Gagal muter PDF. Coba file lain.');
     }
     return;
   }
@@ -926,7 +879,7 @@ bot.on('callback_query', async (q) => {
     // tanya dulu mau yang berwarna atau hitam-putih
     return bot.editMessageText('Mau PDF-nya yang mana?', {
       chat_id: chatId, message_id: q.message.message_id,
-      reply_markup: { inline_keyboard: [[{ text: '📄 Berwarna', callback_data: 'scan_pdf_warna' }], [{ text: '⬛ Hitam-Putih', callback_data: 'scan_pdf_bw' }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'Berwarna', callback_data: 'scan_pdf_warna' }, { text: 'Hitam-Putih', callback_data: 'scan_pdf_bw' }]] },
     });
   }
   if (data === 'scan_pdf_warna' || data === 'scan_pdf_bw') {
@@ -953,7 +906,7 @@ bot.on('callback_query', async (q) => {
       console.log('OCR_EXCEL_OK chat=' + chatId);
     } catch (e) {
       console.log('OCR_EXCEL_FAIL chat=' + chatId + ' err=' + e.message);
-      await bot.sendMessage(chatId, '❌ Gagal bikin Excel. Coba foto lain.');
+      await bot.sendMessage(chatId, 'Gagal bikin Excel. Coba foto lain.');
     }
     return;
   }
