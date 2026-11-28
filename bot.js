@@ -54,11 +54,11 @@ function bersihin(file) { try { fs.unlinkSync(file); } catch (_) {} }
 
 // ---- menu ----
 const TEKS_UTAMA = 'Hai, aku bot scanner file. Foto dokumen kamu, aku jadiin PDF / teks / QR / file kecil. Pilih kategori di bawah ya.';
-const TEKS_SCAN = 'SCAN - pilih fiturnya:';
-const TEKS_ENHANCE = 'ENHANCE - poles fotomu dulu:';
+const TEKS_SCAN = 'Scan - pilih fiturnya:';
+const TEKS_ENHANCE = 'Enhance - poles fotomu dulu:';
 const TEKS_OCR = 'OCR - baca dan olah teks:';
-const TEKS_PDF = 'PDF TOOLS - utak-atik PDF:';
-const TEKS_AMAN = 'KEAMANAN - jaga file kamu:';
+const TEKS_PDF = 'PDF Tools - utak-atik PDF:';
+const TEKS_AMAN = 'Keamanan - jaga file kamu:';
 const TEKS_CARA_KERJA = 'Cara kerja bot ini:\n\n'
   + '1. Pilih kategori di menu utama, lalu pilih fiturnya.\n'
   + '2. Kirim foto atau file PDF sesuai yang diminta.\n'
@@ -97,7 +97,7 @@ const KB_ENHANCE = {
 const KB_OCR = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: 'BACA TEKS', callback_data: 'm_ocr' }, { text: 'Jadiin Excel', callback_data: 'm_excel' }],
+      [{ text: 'Baca Teks', callback_data: 'm_ocr' }, { text: 'Jadiin Excel', callback_data: 'm_excel' }],
       [{ text: 'Rangkum Dokumen', callback_data: 'm_rangkum' }, { text: 'Terjemah', callback_data: 'm_terjemah' }],
       [{ text: 'Menu Utama', callback_data: 'menu_utama' }],
     ],
@@ -132,36 +132,36 @@ const KB_CARA_KERJA = {
 
 const MENU = KB_UTAMA;
 
-const HELP = 'Panduan - GRATIS\n\n'
-  + 'SCAN\n'
+const HELP = 'Panduan - Gratis\n\n'
+  + 'Scan\n'
   + '• Scan Dokumen: foto dokumen (boleh banyak) jadi 1 PDF, pilih warna / hitam-putih.\n'
   + '• KTP/Paspor: foto depan + belakang jadi 1 PDF.\n'
   + '• Buku: foto halaman buku jadi PDF 2 halaman.\n'
   + '• Timestamp: foto ditempel tanggal dan jam.\n'
   + '• Scan QR: baca QR/barcode di foto.\n'
   + '• CountCam: hitung benda di foto (AI).\n\n'
-  + 'ENHANCE\n'
+  + 'Enhance\n'
   + '• Filter: Magic Color / Grayscale / Hitam-Putih.\n'
   + '• Bersihin: kontras + ketajaman dinaikin.\n\n'
   + 'OCR\n'
-  + '• BACA TEKS: foto tulisan dibacain jadi teks, bisa lanjut Jadiin Excel.\n'
+  + '• Baca Teks: foto tulisan dibacain jadi teks, bisa lanjut Jadiin Excel.\n'
   + '• Jadiin Excel: dari hasil bacaan jadi file .xlsx.\n'
   + '• Rangkum Dokumen: ringkasan poin-poin (AI).\n'
   + '• Terjemah: Inggris dan Indonesia (AI).\n\n'
-  + 'PDF TOOLS\n'
+  + 'PDF Tools\n'
   + '• PDF jadi Gambar, PDF jadi Teks, Gabung PDF, Pisah PDF, Kompres PDF, Tanda Tangan, Watermark, Atur Halaman (putar dan hapus halaman).\n\n'
-  + 'KEAMANAN\n'
+  + 'Keamanan\n'
   + '• Cek Keaslian: cek tanda-tanda edit di foto (AI, bukan bukti forensik).\n\n'
   + 'Tips: foto yang terang dan lurus hasilnya paling bagus. Tulisan tangan susah dibaca, cetakan lebih akurat.';
 
 const LABEL_MODE = {
-  scan: 'SCAN PDF', ktp: 'KTP/PASPOR', buku: 'BUKU', timestamp: 'TIMESTAMP',
-  qr: 'SCAN QR', countcam: 'COUNTCAM', filter: 'FILTER', bersihin: 'BERSIHIN',
-  ocr: 'BACA TEKS', rangkum: 'RANGKUM DOKUMEN', terjemah: 'TERJEMAH',
-  pdfgambar: 'PDF JADI GAMBAR', pdfteks: 'PDF JADI TEKS', gabung: 'GABUNG PDF',
-  pisah: 'PISAH PDF', tandatangan: 'TANDA TANGAN', watermark: 'WATERMARK',
-  atur: 'ATUR HALAMAN', manipulasi: 'CEK KEASLIAN',
-  kompres: 'KOMPRES',
+  scan: 'Scan PDF', ktp: 'KTP/Paspor', buku: 'Buku', timestamp: 'Timestamp',
+  qr: 'Scan QR', countcam: 'CountCam', filter: 'Filter', bersihin: 'Bersihin',
+  ocr: 'Baca Teks', rangkum: 'Rangkum Dokumen', terjemah: 'Terjemah',
+  pdfgambar: 'PDF Jadi Gambar', pdfteks: 'PDF Jadi Teks', gabung: 'Gabung PDF',
+  pisah: 'Pisah PDF', tandatangan: 'Tanda Tangan', watermark: 'Watermark',
+  atur: 'Atur Halaman', manipulasi: 'Cek Keaslian',
+  kompres: 'Kompres',
 };
 // mode yang inputnya file PDF (bukan foto)
 const MODE_PDF = ['pdfgambar', 'pdfteks', 'gabung', 'pisah', 'tandatangan', 'watermark', 'atur'];
@@ -215,7 +215,7 @@ async function prosesFoto(chatId, file, m, proc) {
     const n = antrianScan[chatId].length;
     return bot.editMessageText('Foto ke-' + n + ' masuk. Kirim lagi kalo masih ada, atau pencet SELESAI buat jadiin PDF.', {
       chat_id: chatId, message_id: proc.message_id,
-      reply_markup: { inline_keyboard: [[{ text: 'SELESAI & BUAT PDF', callback_data: 'scan_selesai' }, { text: 'BATAL', callback_data: 'scan_batal' }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'Selesai & Buat PDF', callback_data: 'scan_selesai' }, { text: 'Batal', callback_data: 'scan_batal' }]] },
     });
   }
 
@@ -558,7 +558,7 @@ async function prosesPdf(chatId, file, m, proc) {
     (antrianGabung[chatId] = antrianGabung[chatId] || []).push(file);
     const n = antrianGabung[chatId].length;
     return editProc('PDF ke-' + n + ' masuk, kirim lagi atau SELESAI.', {
-      reply_markup: { inline_keyboard: [[{ text: 'SELESAI & GABUNG', callback_data: 'gabung_selesai' }, { text: 'BATAL', callback_data: 'gabung_batal' }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'Selesai & Gabung', callback_data: 'gabung_selesai' }, { text: 'Batal', callback_data: 'gabung_batal' }]] },
     });
   }
 
