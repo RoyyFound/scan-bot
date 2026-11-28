@@ -69,9 +69,10 @@ const TEKS_CARA_KERJA = 'Cara kerja bot ini:\n\n'
 const KB_UTAMA = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: 'Scan', callback_data: 'cat_scan' }, { text: 'Enhance', callback_data: 'cat_enhance' }],
-      [{ text: 'OCR', callback_data: 'cat_ocr' }, { text: 'PDF Tools', callback_data: 'cat_pdf' }],
-      [{ text: 'Keamanan', callback_data: 'cat_aman' }, { text: 'Cara Kerja', callback_data: 'cara_kerja' }],
+      [{ text: 'Scan', callback_data: 'cat_scan' }],
+      [{ text: 'Enhance', callback_data: 'cat_enhance' }, { text: 'OCR', callback_data: 'cat_ocr' }],
+      [{ text: 'PDF Tools', callback_data: 'cat_pdf' }, { text: 'Keamanan', callback_data: 'cat_aman' }],
+      [{ text: 'Cara Kerja', callback_data: 'cara_kerja' }],
     ],
   },
 };
