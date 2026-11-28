@@ -185,8 +185,12 @@ function aiLogGagal(fn, e) {
   console.log('AI_FAIL ' + fn + ' ' + String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 100));
 }
 
-bot.onText(/\/start/, (msg) => {
-  bot.sendMessage(msg.chat.id, TEKS_UTAMA, MENU);
+bot.onText(/\/start/, async (msg) => {
+  // hapus reply keyboard lama yang nyangkut dari versi lama (biar cuma inline keyboard yang tampil),
+  // lalu pasang inline keyboard di pesan yang sama
+  const m = await bot.sendMessage(msg.chat.id, TEKS_UTAMA, { reply_markup: { remove_keyboard: true } }).catch(() => null);
+  if (m) bot.editMessageReplyMarkup(MENU.reply_markup, { chat_id: msg.chat.id, message_id: m.message_id }).catch(() => {});
+  else bot.sendMessage(msg.chat.id, TEKS_UTAMA, MENU).catch(() => {});
 });
 bot.onText(/\/help/, (msg) => { bot.sendMessage(msg.chat.id, HELP, MENU); });
 bot.onText(/\/scan/, (msg) => { tanyaMode(msg.chat.id, 'scan'); });
