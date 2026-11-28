@@ -186,11 +186,10 @@ function aiLogGagal(fn, e) {
 }
 
 bot.onText(/\/start/, async (msg) => {
-  // hapus reply keyboard lama yang nyangkut dari versi lama (biar cuma inline keyboard yang tampil),
-  // lalu pasang inline keyboard di pesan yang sama
-  const m = await bot.sendMessage(msg.chat.id, TEKS_UTAMA, { reply_markup: { remove_keyboard: true } }).catch(() => null);
-  if (m) bot.editMessageReplyMarkup(MENU.reply_markup, { chat_id: msg.chat.id, message_id: m.message_id }).catch(() => {});
-  else bot.sendMessage(msg.chat.id, TEKS_UTAMA, MENU).catch(() => {});
+  // kirim menu langsung dengan inline keyboard (tombol pasti muncul).
+  // Reply keyboard lama sudah dihapus di /start sebelumnya dan kode baru tidak pernah kirim reply keyboard lagi,
+  // jadi tidak perlu remove_keyboard di sini (edit reply markup rawan gagal dan bikin tombol hilang).
+  await bot.sendMessage(msg.chat.id, TEKS_UTAMA, MENU).catch(() => {});
 });
 bot.onText(/\/help/, (msg) => { bot.sendMessage(msg.chat.id, HELP, MENU); });
 bot.onText(/\/scan/, (msg) => { tanyaMode(msg.chat.id, 'scan'); });
